@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0910">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Bebê</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="view"></main>
+
+<div class="dock" id="dock" hidden>
+  <nav class="tabs" id="tabs"></nav>
+  <button class="fab" aria-label="Registrar" onclick="addSheet()"></button>
+</div>
+
+<dialog id="sheet" tabindex="-1"><form method="dialog" id="sheetForm"></form></dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
