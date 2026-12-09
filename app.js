@@ -195,10 +195,10 @@ function renderHoje() {
         <div><span class="muted"><i class="dot" style="background:#4a9fe8"></i>Fraldas</span><b>${t.diapers} <small>· ${t.poo} cocô</small></b></div>
       </div>
       <div class="quick">
-        <button class="${T.feed?.side === 'l' ? 'on' : ''}" onclick="feedTap('l')">${tile('heart', 'pink')}Peito E</button>
-        <button class="${T.feed?.side === 'r' ? 'on' : ''}" onclick="feedTap('r')">${tile('heart', 'pink')}Peito D</button>
+        <button class="${T.feed?.side === 'l' ? 'on' : ''}" onclick="${T.feed ? 1 : 0} ? feedTap('l') : breastManual('l')">${tile('heart', 'pink')}Peito E</button>
+        <button class="${T.feed?.side === 'r' ? 'on' : ''}" onclick="${T.feed ? 1 : 0} ? feedTap('r') : breastManual('r')">${tile('heart', 'pink')}Peito D</button>
         <button onclick="bottleSheet()">${tile('bottle', 'amber')}Mamadeira</button>
-        <button class="${T.sleep ? 'on' : ''}" onclick="${T.sleep ? 'sleepStop()' : 'sleepStart()'}">${tile('moon', 'purple')}${T.sleep ? 'Acordou' : 'Sono'}</button>
+        <button class="${T.sleep ? 'on' : ''}" onclick="${T.sleep ? 'sleepStop()' : 'sleepManual()'}">${tile('moon', 'purple')}${T.sleep ? 'Acordou' : 'Sono'}</button>
         <button onclick="diaperSheet()">${tile('drop', 'blue')}Fralda</button>
       </div>
     </div>
@@ -291,19 +291,35 @@ function addSheet() {
     ${opt('momSheet()', tile('heart', 'pink', 1), 'Como a mamãe está', 'humor, sono e água')}
     ${opt("close();go('claude');setTimeout(()=>$('#msg')?.focus(),50)", tile('spark', 'purple', 1), 'Escrever uma mensagem', '"mamou 120 ml às 15h"')}`);
 }
-function breastManual() {
+// Peito e Sono: começar o cronômetro agora ou anotar o que já passou
+const startNow = (onclick, lb) => `<button type="button" class="pill grad" style="width:100%" onclick="close();${onclick}">${lb}</button><p class="muted center">ou anote o que já passou</p>`;
+function breastManual(side) {
+  const sel = (v) => (side === v ? ' selected' : '');
   sheet(`<h3>Mamada no peito</h3>
-    <label>Lado</label><select name="side"><option value="l">Esquerdo</option><option value="r">Direito</option></select>
-    <label>Duração (min)</label><input type="number" name="min" min="1" inputmode="numeric" required>${whenField()}${okCancel}`,
-  (fd) => addEvent('feed', when(fd), { kind: 'peito', side: fd.side, dur: fd.min * MIN }, when(fd) + fd.min * MIN));
+    ${side ? startNow(`feedTap('${side}')`, `Começar a cronometrar o peito ${side === 'l' ? 'esquerdo' : 'direito'}`) : ''}
+    <label>Lado</label><select name="side"><option value="l"${sel('l')}>Esquerdo</option><option value="r"${sel('r')}>Direito</option></select>
+    <label>Duração (min)</label>
+    <div class="chips">${[5, 10, 15, 20, 30].map((v) => `<button type="button" onclick="this.form.min.value=${v}">${v} min</button>`).join('')}</div>
+    <input type="number" name="min" min="1" max="180" inputmode="numeric" required>
+    <label>Terminou às</label><input type="datetime-local" name="when" value="${toLocalInput(Date.now())}" required>${okCancel}`,
+  (fd) => addEvent('feed', when(fd) - fd.min * MIN, { kind: 'peito', side: fd.side, dur: fd.min * MIN }, when(fd)));
 }
 function sleepManual() {
-  sheet(`<h3>Sono</h3><label>Dormiu</label><input type="datetime-local" name="when" value="${toLocalInput(Date.now() - HOUR)}" required>
-    <label>Acordou</label><input type="datetime-local" name="end" value="${toLocalInput(Date.now())}" required>${okCancel}`, (fd) => {
+  sheet(`<h3>Sono</h3>
+    ${startNow('sleepStart()', 'Começar a cronometrar agora')}
+    <label>Dormiu às</label><input type="datetime-local" name="when" value="${toLocalInput(Date.now() - HOUR)}" required>
+    <label>Acordou às</label><input type="datetime-local" name="end" value="${toLocalInput(Date.now())}">
+    <div class="actions"><button class="pill" value="still" formnovalidate onclick="sleepStill(this.form)">Ainda dormindo</button><button class="pill grad" value="ok">Salvar</button></div>`, (fd) => {
     const s = when(fd), e = +new Date(fd.end);
-    if (e <= s) { alert('O horário de acordar precisa ser depois de dormir.'); return false; }
+    if (!fd.end || e <= s) { alert('O horário de acordar precisa ser depois de dormir.'); return false; }
     addEvent('sleep', s, {}, e);
   });
+}
+// esqueceu de apertar quando dormiu: o cronômetro começa no horário informado
+function sleepStill(f) {
+  const s = +new Date(f.when.value);
+  if (!s || s > Date.now()) return alert('Informe quando ele dormiu.');
+  timers().sleep = { start: s }; save(); render(); toast(`Cronometrando desde ${hhmm(s)}`);
 }
 function growthSheet() {
   sheet(`<h3>Peso e altura</h3><label>Peso (kg)</label><input type="number" name="kg" step="0.01" min="0" inputmode="decimal">
