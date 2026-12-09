@@ -130,3 +130,5 @@ html.night, html.night dialog { filter: sepia(1) saturate(3.5) hue-rotate(-40deg
 .mic { flex: none; width: 46px; height: 46px; }
 .mic svg { width: 20px; height: 20px; }
 a.pill { color: var(--ink); } a.pill.grad { color: #1a1625; }
+.circle.on { background: linear-gradient(135deg,#7d6cf0,#6aa8ff); color: #fff; }
+input[type=range] { accent-color: #a99cff; width: 120px; }

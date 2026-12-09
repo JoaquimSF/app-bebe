@@ -40,6 +40,7 @@ const P = {
   doc: '<path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/>',
   cal: '<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  wave: '<path d="M3 12h2M7 8v8M11 5v14M15 8v8M19 10.5v3"/>',
   user: '<circle cx="12" cy="9" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/>',
 };
 const ic = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[n]}</svg>`;
@@ -108,7 +109,8 @@ function meta(e) {
   }
   return { lb: e.type, val: '', t: '' };
 }
-function addEvent(type, start, data, end, msg) {
+function addEvent(type, start, data, end, msg, sound = 'save') {
+  sfx(sound);
   S.events.push({ id: uid(), babyId: S.cur, type, start, end, data });
   save(); render(); toast(msg || meta(S.events.at(-1)).lb + ' registrado');
 }
@@ -144,7 +146,7 @@ function render() {
   $('.fab').innerHTML = ic('plus');
   ({ hoje: renderHoje, semana: renderSemana, claude: renderClaude, bebe: renderBebe })[tab]();
 }
-function go(t) { tab = t; render(); scrollTo(0, 0); }
+function go(t) { if (t !== tab) sfx('tab'); tab = t; render(); scrollTo(0, 0); }
 
 function renderOnboarding() {
   $('#view').innerHTML = `
@@ -181,7 +183,7 @@ function renderHoje() {
   const todayList = list.filter((e) => e.start >= today && e.type !== 'epds');
   $('#view').innerHTML = `
     <div class="top"><div><div class="kicker">${esc(b.name)} · ${ageText(b.birth)}</div><h1>Hoje</h1></div>
-      <div class="row" style="gap:8px"><button class="circle" aria-label="Modo madrugada" onclick="toggleNight()">${ic('moon')}</button><button class="circle" aria-label="Bebê" onclick="go('bebe')">${ic('heart')}</button></div></div>
+      <div class="row" style="gap:8px"><button class="circle ${snd().noise ? 'on' : ''}" aria-label="Ruído suave" onclick="toggleNoise()">${ic('wave')}</button><button class="circle" aria-label="Modo madrugada" onclick="toggleNight()">${ic('moon')}</button><button class="circle" aria-label="Bebê" onclick="go('bebe')">${ic('heart')}</button></div></div>
     ${live.join('')}
     <div class="card">
       <div class="row between"><div>
@@ -229,19 +231,19 @@ function feedTap(side) {
   if (T.feed?.side === side) return feedStop();
   if (T.feed) feedStop(true);
   T.feed = { side, start: Date.now() };
-  save(); render();
+  sfx('start'); save(); render();
 }
 function feedStop(silent) {
   const T = timers(), f = T.feed, now = Date.now();
   delete T.feed;
   S.events.push({ id: uid(), babyId: S.cur, type: 'feed', start: f.start, end: now, data: { kind: 'peito', side: f.side, dur: now - f.start } });
   save();
-  if (!silent) { render(); toast(`Mamada de ${fmtShort(now - f.start)} registrada`); }
+  if (!silent) { sfx('stop'); render(); toast(`Mamada de ${fmtShort(now - f.start)} registrada`); }
 }
-function sleepStart() { timers().sleep = { start: Date.now() }; save(); render(); }
+function sleepStart() { sfx('start'); timers().sleep = { start: Date.now() }; save(); render(); }
 function sleepStop() {
   const s = timers().sleep; delete timers().sleep;
-  addEvent('sleep', s.start, {}, Date.now(), `Sono de ${fmtShort(Date.now() - s.start)} registrado`);
+  addEvent('sleep', s.start, {}, Date.now(), `Sono de ${fmtShort(Date.now() - s.start)} registrado`, 'stop');
 }
 
 // ---------- folhas (bottom sheets) ----------
@@ -319,7 +321,7 @@ function sleepManual() {
 function sleepStill(f) {
   const s = +new Date(f.when.value);
   if (!s || s > Date.now()) return alert('Informe quando ele dormiu.');
-  timers().sleep = { start: s }; save(); render(); toast(`Cronometrando desde ${hhmm(s)}`);
+  sfx('start'); timers().sleep = { start: s }; save(); render(); toast(`Cronometrando desde ${hhmm(s)}`);
 }
 function growthSheet() {
   sheet(`<h3>Peso e altura</h3><label>Peso (kg)</label><input type="number" name="kg" step="0.01" min="0" inputmode="decimal">
@@ -533,6 +535,7 @@ function renderBebe() {
       <label class="field">${tile('cal', 'purple', 1)}<span>Nascimento<br><small class="muted">${ageText(b.birth)}</small></span><input type="date" value="${b.birth}" onchange="if(this.value){baby().birth=this.value;save();render()}"></label>
     </div>
     ${momCard()}
+    ${soundCard()}
     <h2>Família</h2>
     <div class="card line">
       ${opt('invite()', tile('user', 'pink', 1), SY.fam ? 'Enviar convite de novo' : 'Convidar outro cuidador', SY.fam ? syncStatus() : 'Quem abrir o link vê e registra no mesmo bebê')}
@@ -738,6 +741,75 @@ function askJoin() { const v = prompt('Cole aqui o link do convite'); if (v) joi
 setInterval(() => document.visibilityState === 'visible' && sync(), 5e3);
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
 addEventListener('online', sync);
+
+// ---------- sons ----------
+// Tudo gerado no próprio app (sem arquivos). Toques bem baixinhos; de madrugada ficam mudos pra não acordar o bebê.
+// O ruído de fundo é um "shhh" grave (ruído marrom), parecido com o som do útero; liga e desliga no ícone da onda.
+const snd = () => (S.sound ||= { ui: true, noise: false, vol: 0.4 });
+let AC, tapT, noiseEl;
+function ac() {
+  AC ||= new (window.AudioContext || window.webkitAudioContext)();
+  if (AC.state === 'suspended') AC.resume();
+  return AC;
+}
+function tone(freq, at, dur, vol) {
+  const a = ac(), o = a.createOscillator(), g = a.createGain(), t = a.currentTime + at;
+  o.type = 'sine'; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + 0.05);
+}
+const SFX = {
+  tap: () => tone(1320, 0, 0.06, 0.02),
+  tab: () => tone(880, 0, 0.1, 0.03),
+  start: () => { tone(659, 0, 0.4, 0.045); tone(988, 0.1, 0.5, 0.035); }, // sobe: começou
+  stop: () => { tone(988, 0, 0.35, 0.035); tone(659, 0.1, 0.5, 0.045); }, // desce: terminou
+  save: () => { tone(784, 0, 0.6, 0.04); tone(1175, 0.07, 0.7, 0.02); }, // sininho
+};
+function sfx(name) {
+  clearTimeout(tapT);
+  if (DEMO || !snd().ui || isNight()) return;
+  try { SFX[name](); } catch {}
+}
+// toque genérico em qualquer botão; se a ação tocar um som próprio, ele substitui este
+document.addEventListener('click', (e) => {
+  if (snd().noise && !noiseEl) noiseOn(true); // o navegador só deixa tocar depois de um toque
+  if (e.target.closest('button, a, .opt')) { clearTimeout(tapT); tapT = setTimeout(() => sfx('tap'), 0); }
+}, true);
+
+// WAV gerado na hora, em <audio> (no iPhone continua tocando melhor que Web Audio). O volume vai gravado no arquivo,
+// porque o iPhone ignora audio.volume.
+function noiseWav(vol) {
+  const rate = 22050, n = rate * 8, d = new Float32Array(n);
+  let last = 0;
+  for (let i = 0; i < n; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }
+  const drift = d[n - 1] - d[0]; // emenda o fim no começo pra não estalar a cada volta
+  const buf = new DataView(new ArrayBuffer(44 + n * 2)), str = (o, s) => [...s].forEach((c, i) => buf.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); buf.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); buf.setUint32(16, 16, true); buf.setUint16(20, 1, true); buf.setUint16(22, 1, true);
+  buf.setUint32(24, rate, true); buf.setUint32(28, rate * 2, true); buf.setUint16(32, 2, true); buf.setUint16(34, 16, true); str(36, 'data'); buf.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) buf.setInt16(44 + i * 2, Math.max(-1, Math.min(1, (d[i] - drift * i / n) * vol)) * 32767, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+function noiseOn(on) {
+  if (noiseEl) { noiseEl.pause(); URL.revokeObjectURL(noiseEl.src); noiseEl = null; }
+  if (!on) return;
+  noiseEl = new Audio(noiseWav(snd().vol)); noiseEl.loop = true;
+  noiseEl.play().catch(() => { noiseEl = null; });
+}
+function toggleNoise() {
+  snd().noise = !snd().noise; save(); noiseOn(snd().noise); render();
+  toast(snd().noise ? 'Ruído suave ligado' : 'Ruído desligado');
+}
+function setNoiseVol(v) { snd().vol = +v; save(); if (noiseEl) noiseOn(true); }
+function toggleUiSounds() { snd().ui = !snd().ui; save(); render(); if (snd().ui) sfx('save'); }
+function soundCard() {
+  const s = snd();
+  return `<h2>Sons</h2>
+    <div class="card line">
+      ${opt('toggleUiSounds()', tile('spark', 'purple', 1), 'Sons dos toques', s.ui ? 'Ligados · ficam mudos das 23h às 8h' : 'Desligados')}
+      ${opt('toggleNoise()', tile('wave', 'blue', 1), 'Ruído suave de fundo', s.noise ? 'Tocando · toque pra desligar' : 'Um "shhh" grave e contínuo')}
+      <label class="field">${tile('wave', 'blue', 1)}<span>Volume do ruído</span><input type="range" min="0.05" max="1" step="0.05" value="${s.vol}" onchange="setNoiseVol(this.value)"></label>
+    </div>`;
+}
 
 // ---------- inicialização ----------
 setInterval(() => document.documentElement.classList.toggle('night', isNight()), 30e3);
