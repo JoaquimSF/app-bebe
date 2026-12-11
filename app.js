@@ -222,7 +222,7 @@ function nextCard(list, T, b) {
 }
 function evRow(e) {
   const m = meta(e);
-  return `<button class="ev" onclick="evSheet('${e.id}')"><time>${hhmm(e.start)}</time>${m.t}<span class="lb">${m.lb}</span><span class="val">${m.val}</span></button>`;
+  return `<button class="ev" onclick="evSheet('${e.id}')"><time>${hhmm(e.start)}${e.end ? `<small>até ${hhmm(e.end)}</small>` : ''}</time>${m.t}<span class="lb">${m.lb}</span><span class="val">${m.val}</span></button>`;
 }
 
 // ---------- ações rápidas ----------
