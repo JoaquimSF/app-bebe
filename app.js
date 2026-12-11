@@ -257,20 +257,25 @@ function sheet(html, onSubmit) {
   $('#sheet').showModal();
   $('#sheet').focus(); // não destaca o primeiro botão ao abrir
 }
-const close = () => $('#sheet').close();
+const closeSheet = () => $('#sheet').close();
 const okCancel = `<div class="actions"><button class="pill" value="cancel" formnovalidate>Cancelar</button><button class="pill grad" value="ok">Salvar</button></div>`;
 const whenField = (t = Date.now()) => `<label>Quando</label><input type="datetime-local" name="when" value="${toLocalInput(t)}" required>`;
 const when = (fd) => +new Date(fd.when);
 const opt = (onclick, t, lb, sub) => `<button type="button" class="opt" onclick="${onclick}">${t}<span class="lb">${lb}${sub ? `<small>${sub}</small>` : ''}</span><span class="chev">›</span></button>`;
 
 function diaperSheet() {
-  const sub = 'agora, ' + hhmm(Date.now());
   sheet(`<h3>Fralda</h3>
-    ${opt("diaper(1,0)", tile('drop', 'blue', 1), 'Xixi', sub)}
-    ${opt("diaper(0,1)", tile('drop', 'blue', 1), 'Cocô', sub)}
-    ${opt("diaper(1,1)", tile('drop', 'blue', 1), 'Xixi e cocô', sub)}`);
+    <label>Horário <small class="muted">(mude se foi antes)</small></label><input type="datetime-local" id="dwhen" value="${toLocalInput(Date.now())}">
+    ${opt("diaper(1,0)", tile('drop', 'blue', 1), 'Xixi')}
+    ${opt("diaper(0,1)", tile('drop', 'blue', 1), 'Cocô')}
+    ${opt("diaper(1,1)", tile('drop', 'blue', 1), 'Xixi e cocô')}`);
 }
-function diaper(pee, poo) { close(); addEvent('diaper', Date.now(), { pee: !!pee, poo: !!poo }); }
+function diaper(pee, poo) {
+  const v = $('#dwhen')?.value, t = v ? +new Date(v) : Date.now();
+  if (t > Date.now() + MIN) return alert('O horário não pode ser no futuro.');
+  // se o horário ficou no minuto atual, usa o segundo exato de agora
+  closeSheet(); addEvent('diaper', Date.now() - t < MIN ? Date.now() : t, { pee: !!pee, poo: !!poo }, undefined, `Fralda às ${hhmm(t)} registrada`);
+}
 
 function bottleSheet() {
   const last = evs().find((e) => e.type === 'feed' && e.data.kind === 'mamadeira')?.data.ml || 120;
@@ -291,10 +296,10 @@ function addSheet() {
     ${opt('healthSheet()', tile('thermo', 'red', 1), 'Temperatura ou remédio')}
     ${opt('listen()', tile('mic', 'purple', 1), 'Falar um registro', '"fralda com cocô agora"')}
     ${opt('momSheet()', tile('heart', 'pink', 1), 'Como a mamãe está', 'humor, sono e água')}
-    ${opt("close();go('claude');setTimeout(()=>$('#msg')?.focus(),50)", tile('spark', 'purple', 1), 'Escrever uma mensagem', '"mamou 120 ml às 15h"')}`);
+    ${opt("closeSheet();go('claude');setTimeout(()=>$('#msg')?.focus(),50)", tile('spark', 'purple', 1), 'Escrever uma mensagem', '"mamou 120 ml às 15h"')}`);
 }
 // Peito e Sono: começar o cronômetro agora ou anotar o que já passou
-const startNow = (onclick, lb) => `<button type="button" class="pill grad" style="width:100%" onclick="close();${onclick}">${lb}</button><p class="muted center">ou anote o que já passou</p>`;
+const startNow = (onclick, lb) => `<button type="button" class="pill grad" style="width:100%" onclick="closeSheet();${onclick}">${lb}</button><p class="muted center">ou anote o que já passou</p>`;
 function breastManual(side) {
   const sel = (v) => (side === v ? ' selected' : '');
   sheet(`<h3>Mamada no peito</h3>
@@ -351,7 +356,7 @@ function evSheet(id) {
   sheet(`<h3>${m.lb}</h3><p class="muted">${new Date(e.start).toLocaleString('pt-BR', { dateStyle: 'medium', timeStyle: 'short' })}${m.val ? ' · ' + m.val : ''}</p>
     <div class="actions"><button class="pill" value="cancel">Fechar</button><button type="button" class="pill" style="color:#ff8a80" onclick="delEvent('${id}')">Apagar</button></div>`);
 }
-function delEvent(id) { S.events = S.events.filter((e) => e.id !== id); save(); close(); render(); toast('Registro apagado'); }
+function delEvent(id) { S.events = S.events.filter((e) => e.id !== id); save(); closeSheet(); render(); toast('Registro apagado'); }
 
 // ---------- semana ----------
 function weekData(list, now = Date.now()) {
@@ -433,7 +438,7 @@ function askSummary() {
   setTimeout(() => $('#phase') && ($('#phase').textContent = 'Procurando padrões no sono'), 900);
   setTimeout(() => {
     (S.lastInsight ||= {})[S.cur] = insights(evs());
-    save(); close(); render();
+    save(); closeSheet(); render();
     $('h2')?.scrollIntoView({ behavior: 'smooth' });
   }, 1900);
 }
@@ -468,10 +473,20 @@ function renderClaude() {
 // Entende frases curtas em português. Devolve {type, start, data, end} ou null.
 function parseMsg(text, now = Date.now()) {
   const s = text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(',', '.')
-    .replace(/mililitros?/g, 'ml').replace(/quilos?|kilos?/g, 'kg').replace(/minutos?/g, 'min').replace(/(d+)s*horas?s*es*(d+)/g, '$1h$2').replace(/(d+)s*horas?/g, '$1h');
+    .replace(/mililitros?/g, 'ml').replace(/quilos?|kilos?/g, 'kg').replace(/minutos?/g, 'min').replace(/(\d+)\s*horas?\s*e\s*(\d+)/g, '$1h$2').replace(/(\d+)\s*horas?/g, '$1h');
+  // hora falada -> horário de hoje (ou de ontem, se ainda não chegou)
+  const hm = (h, mi) => { const d = new Date(now); d.setHours(+h + (+h < 12 && /da (tarde|noite)/.test(s) ? 12 : 0), +(mi || 0), 0, 0); if (+d > now + 5 * MIN) d.setDate(d.getDate() - 1); return +d; };
   let at = now;
-  const tm = s.match(/(?:as|a)\s+(\d{1,2})(?:[:h](\d{2}))?\s*h?\b/) || s.match(/\b(\d{1,2})[:h](\d{2})\b/);
-  if (tm) { const d = new Date(now); d.setHours(+tm[1] + (+tm[1] < 12 && /da (tarde|noite)/.test(s) ? 12 : 0), +(tm[2] || 0), 0, 0); if (+d > now + 5 * MIN) d.setDate(d.getDate() - 1); at = +d; }
+  const tm = s.match(/(?:as|a)\s+(\d{1,2})(?:[:h](\d{2}))?\s*h?\b/) || s.match(/\b(\d{1,2}):(\d{2})\b/); // "1h20" solto é duração, não horário
+  if (tm) at = hm(tm[1], tm[2]);
+  // "dormiu das 13h às 14h30", "mamou no peito direito das 14h às 14h20"
+  const rg = s.match(/\bdas?\s+(\d{1,2})(?:[:h](\d{2}))?\s*h?\s+(?:as|ate|a)\s+(\d{1,2})(?:[:h](\d{2}))?/);
+  if (rg) {
+    const end = hm(rg[3], rg[4]); let start = hm(rg[1], rg[2]);
+    if (start >= end) start -= DAY;
+    if (/dorm|soneca|sono/.test(s)) return { type: 'sleep', start, end, data: {} };
+    if (/peito|mamou|mamada/.test(s)) return { type: 'feed', start, end, data: { kind: 'peito', side: /direit/.test(s) ? 'r' : 'l', dur: end - start } };
+  }
   const dur = (() => { const h = s.match(/(\d+)\s*h\s*(\d+)?(?!\s*(?:ml|kg))/), m = s.match(/(\d+)\s*min/); return h && !/\bas\b/.test(s.slice(Math.max(0, h.index - 3), h.index)) ? (+h[1] * 60 + +(h[2] || 0)) * MIN : m ? +m[1] * MIN : 0; })();
   let m;
   if ((m = s.match(/(\d+)\s*ml/)) && /(extra|bomba|tirei)/.test(s)) return { type: 'pump', start: at, data: { ml: +m[1] } };
@@ -492,16 +507,21 @@ function logText(text) {
 }
 // Voz pelo reconhecimento do próprio navegador (Chrome, Safari). Sem suporte, avisa e segue pelo texto.
 function listen() {
-  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!R) return toast('Este navegador não reconhece voz. Escreva a mensagem.');
-  const r = new R(); r.lang = 'pt-BR'; r.maxAlternatives = 1;
-  let heard = false;
-  sheet(`<div class="center" style="padding:20px 0 26px"><h3>Ouvindo…</h3><div class="orb"></div><p class="muted">Fale, por exemplo: "mamou 120 ml" ou "fralda com cocô"</p>
-    <button class="pill" value="cancel">Cancelar</button></div>`);
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition, r = R && new R();
+  sheet(`<div class="center"><h3 id="lh">${r ? 'Ouvindo…' : 'Escreva o registro'}</h3>${r ? '<div class="orb" id="lorb"></div>' : ''}
+    <p class="muted">Ex.: "mamou 120 ml às 15h", "fralda com cocô", "dormiu das 13h às 14h30"</p></div>
+    <textarea name="txt" rows="2" placeholder="O que você falar aparece aqui; dá pra corrigir antes de salvar" oninput="this.dataset.typed=1"></textarea>${okCancel}`, (fd) => {
+    if (!parseMsg(fd.txt)) { alert(fd.txt.trim() ? `Não entendi "${fd.txt}". Tente algo como "mamou 120 ml às 15h".` : 'Fale ou escreva o registro primeiro.'); return false; }
+    r?.abort(); logText(fd.txt);
+  });
+  if (!r) return;
+  const box = $('#sheetForm').txt, done = (msg) => { $('#lh') && ($('#lh').textContent = msg); $('#lorb')?.remove(); };
+  r.lang = 'pt-BR'; r.continuous = true; r.interimResults = true;
   $('#sheet').onclose = () => { $('#sheet').onclose = null; r.abort(); };
-  r.onresult = (ev) => { heard = true; close(); logText(ev.results[0][0].transcript); };
-  r.onerror = (ev) => { close(); toast(ev.error === 'not-allowed' ? 'Permita o microfone para falar um registro.' : 'Não consegui ouvir. Tente de novo.'); };
-  r.onend = () => { if (!heard) close(); };
+  r.onresult = (ev) => { if (!box.dataset.typed) box.value = [...ev.results].map((x) => x[0].transcript).join(' ').trim(); };
+  r.onerror = (ev) => done(ev.error === 'not-allowed' ? 'Microfone bloqueado: escreva abaixo' : 'Não ouvi bem: escreva ou corrija abaixo');
+  r.onend = () => done(box.value ? 'Confira e toque em Salvar' : 'Escreva abaixo');
+  box.addEventListener('input', () => r.stop(), { once: true });
   r.start();
 }
 
@@ -811,6 +831,22 @@ function soundCard() {
     </div>`;
 }
 
+// ---------- fechar a folha arrastando pra baixo ou tocando fora ----------
+{
+  const d = $('#sheet'); let y0 = null, dy = 0;
+  d.addEventListener('touchstart', (e) => { y0 = d.scrollTop <= 0 ? e.touches[0].clientY : null; dy = 0; d.style.transition = ''; }, { passive: true });
+  d.addEventListener('touchmove', (e) => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); d.style.transform = dy ? `translateY(${dy}px)` : ''; }, { passive: true });
+  d.addEventListener('touchend', () => {
+    if (y0 === null) return; y0 = null; d.style.transition = 'transform .2s ease-out';
+    if (dy > 90) { d.style.transform = 'translateY(100%)'; setTimeout(closeSheet, 180); } else d.style.transform = '';
+  });
+  d.addEventListener('close', () => { d.style.transform = d.style.transition = ''; });
+  d.addEventListener('click', (e) => { // toque no fundo escuro, fora da folha
+    const r = d.getBoundingClientRect();
+    if (e.target === d && (e.clientY < r.top || e.clientX < r.left || e.clientX > r.right)) closeSheet();
+  });
+}
+
 // ---------- inicialização ----------
 setInterval(() => document.documentElement.classList.toggle('night', isNight()), 30e3);
 setInterval(() => document.querySelectorAll('[data-clock]').forEach((el) => (el.textContent = fmtClock(Date.now() - +el.dataset.clock))), 1000);
@@ -832,6 +868,10 @@ if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) naviga
   console.assert(wakeWindow(3) === 105 * MIN, 'wake');
   console.assert(nightByClock(new Date(2026, 0, 1, 23, 5)) && nightByClock(new Date(2026, 0, 1, 7, 59)) && !nightByClock(new Date(2026, 0, 1, 8, 0)) && new Date(nextFlip(new Date(2026, 0, 1, 23, 30))).getHours() === 8, 'night');
   console.assert(newCode().length === 24 && /^[\w-]+$/.test(newCode()), 'code');
+  const g = parseMsg('dormiu das 13h às 14h30', n), k = parseMsg('dormiu 1 hora e 20 minutos', n);
+  console.assert(g.type === 'sleep' && h(g.start) === 13 && g.end - g.start === 90 * MIN, 'msg intervalo', g);
+  console.assert(k.type === 'sleep' && k.end - k.start === 80 * MIN && k.end === n, 'msg hora e', k);
+  console.assert(c.end === n, 'msg sono termina agora', c);
   console.assert(parseMsg('oi', n) === null && fmtShort(64 * MIN) === '1h04' && fmtClock(3e3) === '0:03', 'fmt');
 }
 
