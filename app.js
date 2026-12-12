@@ -514,28 +514,62 @@ function renderClaude() {
 
 // Entende frases curtas em português. Devolve {type, start, data, end} ou null.
 function parseMsg(text, now = Date.now()) {
-  const s = text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(',', '.')
-    .replace(/mililitros?/g, 'ml').replace(/quilos?|kilos?/g, 'kg').replace(/minutos?/g, 'min').replace(/(\d+)\s*horas?\s*e\s*(\d+)/g, '$1h$2').replace(/(\d+)\s*horas?/g, '$1h');
-  // hora falada -> horário de hoje (ou de ontem, se ainda não chegou)
-  const hm = (h, mi) => { const d = new Date(now); d.setHours(+h + (+h < 12 && /da (tarde|noite)/.test(s) ? 12 : 0), +(mi || 0), 0, 0); if (+d > now + 5 * MIN) d.setDate(d.getDate() - 1); return +d; };
-  let at = now;
-  const tm = s.match(/(?:as|a)\s+(\d{1,2})(?:[:h](\d{2}))?\s*h?\b/) || s.match(/\b(\d{1,2}):(\d{2})\b/); // "1h20" solto é duração, não horário
-  if (tm) at = hm(tm[1], tm[2]);
-  // "dormiu das 13h às 14h30", "mamou no peito direito das 14h às 14h20"
-  const rg = s.match(/\bdas?\s+(\d{1,2})(?:[:h](\d{2}))?\s*h?\s+(?:as|ate|a)\s+(\d{1,2})(?:[:h](\d{2}))?/);
-  if (rg) {
-    const end = hm(rg[3], rg[4]); let start = hm(rg[1], rg[2]);
-    if (start >= end) start -= DAY;
-    if (/dorm|soneca|sono/.test(s)) return { type: 'sleep', start, end, data: {} };
-    if (/peito|mamou|mamada/.test(s)) return { type: 'feed', start, end, data: { kind: 'peito', side: /direit/.test(s) ? 'r' : 'l', dur: end - start } };
+  const W = { uma: 1, um: 1, duas: 2, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, quinze: 15, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50 };
+  const s = ' ' + text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/meio[\s-]dia/g, '12h').replace(/meia[\s-]noite/g, '0h').replace(/meia hora/g, '30 min')
+    .replace(/\b(uma|um|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|cinquenta)\b/g, (w) => W[w])
+    .replace(/mililitros?/g, 'ml').replace(/quilos?|kilos?/g, 'kg').replace(/minutos?/g, 'min').replace(/(\d)\s*horas?\b/g, '$1h') + ' ';
+  const ontem = /\bontem\b/.test(s), periods = s.match(/\b(manha|tarde|noite|madrugada)\b/g) || [];
+  // horário falado -> o mais recente que bate com ele, até `ref` (agora, ou o fim do intervalo)
+  const clock = (h, mi, per, ref) => {
+    per ||= periods.length === 1 ? periods[0] : '';
+    const hs = per === 'tarde' || per === 'noite' ? [h < 12 ? h + 12 : h] : per ? [h % 12] : h && h < 12 ? [h, h + 12] : [h];
+    const c = [];
+    for (const back of ontem ? [1, 2] : [0, 1, 2]) for (const hh of hs) { const d = new Date(now); d.setDate(d.getDate() - back); d.setHours(hh, mi, 0, 0); c.push(+d); }
+    const ok = c.filter((t) => t <= ref);
+    return ok.length ? Math.max(...ok) : Math.min(...c);
+  };
+  // "às 10", "das 10h30", "até as 10 e meia", "de 9:15", "às 3 da tarde"; não pega "de 20 ml"
+  const times = [], re = /\b(as|a|das|da|de|desde|entre|ate(?:\s+as?)?|e)\s+(\d{1,2})(?:\s*[h:]\s*(?:e\s+)?(\d{1,2}|meia)?|\s+e\s+(\d{1,2}|meia)\b)?(?![\d.]|\s*(?:ml|min|kg|graus|°))(?:\s+(?:da|de)\s+(manha|tarde|noite|madrugada))?|\b(\d{1,2}):(\d{2})\b/g;
+  let rest = s;
+  for (const m of s.matchAll(re)) {
+    const h = +(m[2] ?? m[6]), mm = m[3] ?? m[4] ?? m[7], mi = mm === 'meia' ? 30 : +(mm || 0);
+    if (h > 23 || mi > 59) continue;
+    times.push({ h, mi, per: m[5], until: /^ate/.test(m[1] || '') });
+    rest = rest.replace(m[0], ' ');
   }
-  const dur = (() => { const h = s.match(/(\d+)\s*h\s*(\d+)?(?!\s*(?:ml|kg))/), m = s.match(/(\d+)\s*min/); return h && !/\bas\b/.test(s.slice(Math.max(0, h.index - 3), h.index)) ? (+h[1] * 60 + +(h[2] || 0)) * MIN : m ? +m[1] * MIN : 0; })();
+  // duração no que sobrou: "20 min", "1h20", "1h e 20"
+  const dm = rest.match(/(\d+)\s*h\s*(?:e\s*)?(\d+)?/), mn = rest.match(/(\d+)\s*min/);
+  const dur = dm ? (+dm[1] * 60 + +(dm[2] || 0)) * MIN : mn ? +mn[1] * MIN : 0;
+  const slack = now + 5 * MIN;
+  const range = () => {
+    if (times.length >= 2) { const end = clock(times[1].h, times[1].mi, times[1].per, slack); return [clock(times[0].h, times[0].mi, times[0].per, end), end]; }
+    if (times.length === 1 && dur) {
+      const t = clock(times[0].h, times[0].mi, times[0].per, slack);
+      return times[0].until ? [t - dur, t] : [t, t + dur];
+    }
+    if (dur && !times.length) return [now - dur, now];
+    return null;
+  };
+  const at = times.length ? clock(times[0].h, times[0].mi, times[0].per, slack) : now;
+  const side = /direit/.test(s) ? 'r' : /esquerd/.test(s) ? 'l' : undefined;
   let m;
-  if ((m = s.match(/(\d+)\s*ml/)) && /(extra|bomba|tirei)/.test(s)) return { type: 'pump', start: at, data: { ml: +m[1] } };
-  if ((m = s.match(/(\d+)\s*ml/))) return { type: 'feed', start: at, data: { kind: 'mamadeira', ml: +m[1] } };
-  if (/peito|mamou|mamada/.test(s) && dur) { const start = tm ? at : at - dur; return { type: 'feed', start, end: start + dur, data: { kind: 'peito', side: /direit/.test(s) ? 'r' : 'l', dur } }; }
-  if (/coco|xixi|fralda/.test(s)) return { type: 'diaper', start: at, data: { pee: /xixi/.test(s) || !/coco/.test(s), poo: /coco/.test(s) } };
-  if (/dorm|soneca|sono/.test(s) && dur) return tm ? { type: 'sleep', start: at, end: at + dur, data: {} } : { type: 'sleep', start: at - dur, end: at, data: {} };
+  if ((m = s.match(/(\d+)\s*ml/)) && /extra|bomba|tirei|ordenh/.test(s)) return { type: 'pump', start: at, data: { ml: +m[1] } };
+  if ((m = s.match(/(\d+)\s*ml/) || s.match(/mamadeira\s+(?:de\s+)?(\d+)(?!\s*[h:])/))) return { type: 'feed', start: at, data: { kind: 'mamadeira', ml: +m[1] } };
+  if (/peito|mamou|mamada|amamentei|mamar/.test(s)) {
+    const r = range();
+    return r && r[1] > r[0] ? { type: 'feed', start: r[0], end: r[1], data: { kind: 'peito', side: side || 'l', dur: r[1] - r[0] } } : null;
+  }
+  if (/coco|xixi|fralda|troquei/.test(s)) {
+    const poo = /coco|suja/.test(s), pee = /xixi|molhad/.test(s) || !poo;
+    return { type: 'diaper', start: at, data: { pee, poo } };
+  }
+  if (/dorm|soneca|sono|cochil|acordou/.test(s)) {
+    const r = range();
+    if (r && r[1] > r[0]) return { type: 'sleep', start: r[0], end: r[1], data: {} };
+    if (times.length === 1 && !/acordou/.test(s)) return { type: 'sleep', start: at, timer: true, data: {} }; // "dormiu às 13h": ainda dormindo
+    return null;
+  }
   if ((m = s.match(/(\d+(?:\.\d+)?)\s*kg/))) return { type: 'growth', start: at, data: { kg: +m[1] } };
   if ((m = s.match(/(3\d|4[0-2])(?:\.(\d))?\s*(?:°|graus|c\b)?/)) && /febre|temp|graus|°/.test(s)) return { type: 'health', start: at, data: { temp: +(m[1] + '.' + (m[2] || 0)) } };
   return null;
@@ -544,14 +578,15 @@ function logMsg(input) { if (logText(input.value)) input.value = ''; }
 function logText(text) {
   const e = parseMsg(text);
   if (!e) { toast(`Não entendi "${text}". Tente "mamou 120 ml às 15h".`); return false; }
-  addEvent(e.type, e.start, e.data, e.end, `${meta({ ...e }).lb} às ${hhmm(e.start)} anotado`);
+  if (e.timer) { if (e.start > Date.now()) return false; sfx('start'); timers().sleep = { start: e.start }; save(); render(); toast(`Dormindo desde ${hhmm(e.start)}: cronômetro ligado`); return true; }
+  addEvent(e.type, e.start, e.data, e.end, `${meta({ ...e }).lb} às ${hhmm(e.start)}${e.end ? ' até ' + hhmm(e.end) : ''} anotado`);
   return true;
 }
 // Voz pelo reconhecimento do próprio navegador (Chrome, Safari). Sem suporte, avisa e segue pelo texto.
 function listen() {
   const R = window.SpeechRecognition || window.webkitSpeechRecognition, r = R && new R();
   sheet(`<div class="center"><h3 id="lh">${r ? 'Ouvindo…' : 'Escreva o registro'}</h3>${r ? '<div class="orb" id="lorb"></div>' : ''}
-    <p class="muted">Ex.: "mamou 120 ml às 15h", "fralda com cocô", "dormiu das 13h às 14h30"</p></div>
+    <p class="muted">Ex.: "peito esquerdo das 10 até as 10h30", "mamadeira de 120 ml às 13h", "fralda com cocô e xixi às 12h", "dormiu das 13h às 14h30"</p></div>
     <textarea name="txt" rows="2" placeholder="O que você falar aparece aqui; dá pra corrigir antes de salvar" oninput="this.dataset.typed=1"></textarea>${okCancel}`, (fd) => {
     if (!parseMsg(fd.txt)) { alert(fd.txt.trim() ? `Não entendi "${fd.txt}". Tente algo como "mamou 120 ml às 15h".` : 'Fale ou escreva o registro primeiro.'); return false; }
     r?.abort(); logText(fd.txt);
@@ -914,6 +949,11 @@ if (location.protocol.startsWith('http') && 'serviceWorker' in navigator) naviga
   console.assert(g.type === 'sleep' && h(g.start) === 13 && g.end - g.start === 90 * MIN, 'msg intervalo', g);
   console.assert(k.type === 'sleep' && k.end - k.start === 80 * MIN && k.end === n, 'msg hora e', k);
   console.assert(c.end === n, 'msg sono termina agora', c);
+  const p1 = parseMsg('Mamou no peito esquerdo das 10 até as 10h30 da manhã', n), p2 = parseMsg('troquei a fralda, cocô e xixi, hoje às 12h', n), p3 = parseMsg('tomou uma mamadeira às 13h de 120 ml', n), p4 = parseMsg('dormiu das 11 da noite até as 5 da manhã', n);
+  console.assert(p1.data.side === 'l' && h(p1.start) === 10 && p1.end - p1.start === 30 * MIN, 'msg peito até as', p1);
+  console.assert(p2.data.pee && p2.data.poo && h(p2.start) === 12, 'msg fralda', p2);
+  console.assert(p3.data.ml === 120 && h(p3.start) === 13, 'msg mamadeira', p3);
+  console.assert(h(p4.start) === 23 && p4.end - p4.start === 6 * HOUR, 'msg noite', p4);
   console.assert(parseMsg('oi', n) === null && fmtShort(64 * MIN) === '1h04' && fmtClock(3e3) === '0:03', 'fmt');
 }
 
