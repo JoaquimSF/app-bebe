@@ -249,20 +249,28 @@ function sleepStop() {
 // ---------- folhas (bottom sheets) ----------
 function sheet(html, onSubmit) {
   const f = $('#sheetForm');
-  $('#sheet').style.transform = ''; // caso o evento close não tenha limpado depois de arrastar
-  if (!$('#sheet').open) dayBack = null; // aberta do zero, não a partir da lista do dia
+  const d = $('#sheet'), u = $('#under');
+  d.style.transform = ''; // caso o evento close não tenha limpado depois de arrastar
+  let top = 0;
+  if (d.open && f.dataset.day) { // abrindo algo a partir da lista do dia: uma cópia da lista fica parada atrás
+    u.innerHTML = `<div inert>${f.innerHTML}</div>`; u.showModal(); u.scrollTop = d.scrollTop;
+    d.close(); // reabre logo abaixo, por cima da cópia
+  } else if (u.open) { top = u.scrollTop; u.close(); } // voltando para a lista: mesma rolagem
+  if (!d.open && !u.open) dayBack = null; // aberta do zero, não a partir da lista do dia
   f.innerHTML = html; f.dataset.day = '';
   f.onsubmit = (ev) => {
     if (onSubmit && ev.submitter?.value === 'ok' && onSubmit(Object.fromEntries(new FormData(f))) === false) return ev.preventDefault();
     sheetClosed();
   };
-  $('#sheet').showModal();
-  $('#sheet').focus(); // não destaca o primeiro botão ao abrir
+  if (!d.open) d.showModal();
+  d.scrollTop = top;
+  d.focus(); // não destaca o primeiro botão ao abrir
 }
 const closeSheet = () => { $('#sheet').close(); sheetClosed(); };
+$('#sheet').addEventListener('cancel', (e) => { e.preventDefault(); closeSheet(); }); // tecla Esc passa pelo mesmo caminho
 // fechou (salvar, cancelar, arrastar ou tocar fora) uma tela aberta a partir da lista do dia: a lista volta
 let dayBack = null;
-const sheetClosed = () => dayBack && !$('#sheetForm').dataset.day ? setTimeout(dayBack, 60) : (dayBack = null);
+const sheetClosed = () => dayBack && !$('#sheetForm').dataset.day ? setTimeout(dayBack) : ((dayBack = null), $('#under').close());
 const okCancel = `<div class="actions"><button class="pill" value="cancel" formnovalidate>Cancelar</button><button class="pill grad" value="ok">Salvar</button></div>`;
 const whenField = (t = Date.now()) => `<label>Quando</label><input type="datetime-local" name="when" value="${toLocalInput(t)}" required>`;
 const when = (fd) => +new Date(fd.when);
