@@ -263,9 +263,9 @@ const whenField = (t = Date.now()) => `<label>Quando</label><input type="datetim
 const when = (fd) => +new Date(fd.when);
 const opt = (onclick, t, lb, sub) => `<button type="button" class="opt" onclick="${onclick}">${t}<span class="lb">${lb}${sub ? `<small>${sub}</small>` : ''}</span><span class="chev">›</span></button>`;
 
-function diaperSheet() {
+function diaperSheet(at = Date.now()) {
   sheet(`<h3>Fralda</h3>
-    <label>Horário <small class="muted">(mude se foi antes)</small></label><input type="datetime-local" id="dwhen" value="${toLocalInput(Date.now())}">
+    <label>Horário <small class="muted">(mude se foi antes)</small></label><input type="datetime-local" id="dwhen" value="${toLocalInput(at)}">
     ${opt("diaper(1,0)", tile('drop', 'blue', 1), 'Xixi')}
     ${opt("diaper(0,1)", tile('drop', 'blue', 1), 'Cocô')}
     ${opt("diaper(1,1)", tile('drop', 'blue', 1), 'Xixi e cocô')}`);
@@ -274,15 +274,15 @@ function diaper(pee, poo) {
   const v = $('#dwhen')?.value, t = v ? +new Date(v) : Date.now();
   if (t > Date.now() + MIN) return alert('O horário não pode ser no futuro.');
   // se o horário ficou no minuto atual, usa o segundo exato de agora
-  closeSheet(); addEvent('diaper', Date.now() - t < MIN ? Date.now() : t, { pee: !!pee, poo: !!poo }, undefined, `Fralda às ${hhmm(t)} registrada`);
+  closeSheet(); reopen(); addEvent('diaper', Date.now() - t < MIN ? Date.now() : t, { pee: !!pee, poo: !!poo }, undefined, `Fralda às ${hhmm(t)} registrada`);
 }
 
-function bottleSheet() {
+function bottleSheet(at) {
   const last = evs().find((e) => e.type === 'feed' && e.data.kind === 'mamadeira')?.data.ml || 120;
   sheet(`<h3>Mamadeira</h3>
     <div class="chips">${[60, 90, 120, 150, 180].map((v) => `<button type="button" onclick="this.form.ml.value=${v}">${v} ml</button>`).join('')}</div>
     <label>Quantidade (ml)</label><input type="number" name="ml" min="1" inputmode="numeric" value="${last}" required>
-    ${whenField()}${okCancel}`, (fd) => addEvent('feed', when(fd), { kind: 'mamadeira', ml: +fd.ml }));
+    ${whenField(at)}${okCancel}`, (fd) => { addEvent('feed', when(fd), { kind: 'mamadeira', ml: +fd.ml }); reopen(); });
 }
 
 function addSheet() {
@@ -300,7 +300,7 @@ function addSheet() {
 }
 // Peito e Sono: começar o cronômetro agora ou anotar o que já passou
 const startNow = (onclick, lb) => `<button type="button" class="pill grad" style="width:100%" onclick="closeSheet();${onclick}">${lb}</button><p class="muted center">ou anote o que já passou</p>`;
-function breastManual(side) {
+function breastManual(side, at = Date.now()) {
   const sel = (v) => (side === v ? ' selected' : '');
   sheet(`<h3>Mamada no peito</h3>
     ${side ? startNow(`feedTap('${side}')`, `Começar a cronometrar o peito ${side === 'l' ? 'esquerdo' : 'direito'}`) : ''}
@@ -308,18 +308,18 @@ function breastManual(side) {
     <label>Duração (min)</label>
     <div class="chips">${[5, 10, 15, 20, 30].map((v) => `<button type="button" onclick="this.form.min.value=${v}">${v} min</button>`).join('')}</div>
     <input type="number" name="min" min="1" max="180" inputmode="numeric" required>
-    <label>Terminou às</label><input type="datetime-local" name="when" value="${toLocalInput(Date.now())}" required>${okCancel}`,
-  (fd) => addEvent('feed', when(fd) - fd.min * MIN, { kind: 'peito', side: fd.side, dur: fd.min * MIN }, when(fd)));
+    <label>Terminou às</label><input type="datetime-local" name="when" value="${toLocalInput(at)}" required>${okCancel}`,
+  (fd) => { addEvent('feed', when(fd) - fd.min * MIN, { kind: 'peito', side: fd.side, dur: fd.min * MIN }, when(fd)); reopen(); });
 }
-function sleepManual() {
+function sleepManual(at) {
   sheet(`<h3>Sono</h3>
-    ${startNow('sleepStart()', 'Começar a cronometrar agora')}
-    <label>Dormiu às</label><input type="datetime-local" name="when" value="${toLocalInput(Date.now() - HOUR)}" required>
-    <label>Acordou às</label><input type="datetime-local" name="end" value="${toLocalInput(Date.now())}">
+    ${at ? '' : startNow('sleepStart()', 'Começar a cronometrar agora')}
+    <label>Dormiu às</label><input type="datetime-local" name="when" value="${toLocalInput((at || Date.now()) - HOUR)}" required>
+    <label>Acordou às</label><input type="datetime-local" name="end" value="${toLocalInput(at || Date.now())}">
     <div class="actions"><button class="pill" value="still" formnovalidate onclick="sleepStill(this.form)">Ainda dormindo</button><button class="pill grad" value="ok">Salvar</button></div>`, (fd) => {
     const s = when(fd), e = +new Date(fd.end);
     if (!fd.end || e <= s) { alert('O horário de acordar precisa ser depois de dormir.'); return false; }
-    addEvent('sleep', s, {}, e);
+    addEvent('sleep', s, {}, e); reopen();
   });
 }
 // esqueceu de apertar quando dormiu: o cronômetro começa no horário informado
@@ -352,11 +352,45 @@ function healthSheet() {
   });
 }
 function evSheet(id) {
-  const e = S.events.find((x) => x.id === id), m = meta(e);
-  sheet(`<h3>${m.lb}</h3><p class="muted">${new Date(e.start).toLocaleString('pt-BR', { dateStyle: 'medium', timeStyle: 'short' })}${m.val ? ' · ' + m.val : ''}</p>
-    <div class="actions"><button class="pill" value="cancel">Fechar</button><button type="button" class="pill" style="color:#ff8a80" onclick="delEvent('${id}')">Apagar</button></div>`);
+  const e = S.events.find((x) => x.id === id), m = meta(e), d = e.data || {};
+  const peito = e.type === 'feed' && d.side, sel = (a, b) => (a === b ? ' selected' : '');
+  let f = '';
+  if (e.type === 'sleep') f = `<label>Dormiu às</label><input type="datetime-local" name="when" value="${toLocalInput(e.start)}" required>
+    <label>Acordou às</label><input type="datetime-local" name="end" value="${toLocalInput(e.end)}" required>`;
+  else {
+    f = `<label>${peito ? 'Começou às' : 'Quando'}</label><input type="datetime-local" name="when" value="${toLocalInput(e.start)}" required>`;
+    if (peito) f += `<label>Lado</label><select name="side"><option value="l"${sel(d.side, 'l')}>Esquerdo</option><option value="r"${sel(d.side, 'r')}>Direito</option></select>
+      <label>Duração (min)</label><input type="number" name="min" min="1" max="180" inputmode="numeric" value="${Math.max(1, Math.round(d.dur / MIN))}" required>`;
+    if ((e.type === 'feed' && d.kind === 'mamadeira') || e.type === 'pump') f += `<label>Quantidade (ml)</label><input type="number" name="ml" min="1" inputmode="numeric" value="${d.ml}" required>`;
+    if (e.type === 'diaper') f += `<label>Tipo</label><select name="dt"><option value="p"${sel(!d.poo, true)}>Xixi</option><option value="c"${sel(d.poo && !d.pee, true)}>Cocô</option><option value="pc"${sel(d.pee && d.poo, true)}>Xixi e cocô</option></select>`;
+  }
+  sheet(`<h3>${m.lb}</h3>${f}
+    <div class="actions"><button type="button" class="pill" style="color:#ff8a80" onclick="delEvent('${id}')">Apagar</button><button class="pill grad" value="ok">Salvar</button></div>`, (fd) => {
+    const s = when(fd), end = e.type === 'sleep' ? +new Date(fd.end) : peito ? s + fd.min * MIN : e.end;
+    if (!s || s > Date.now() + MIN) { alert('O horário não pode ser no futuro.'); return false; }
+    if (e.type === 'sleep' && !(end > s)) { alert('O horário de acordar precisa ser depois de dormir.'); return false; }
+    e.start = s; e.end = end;
+    if (peito) Object.assign(d, { side: fd.side, dur: end - s });
+    if (fd.ml) d.ml = +fd.ml;
+    if (fd.dt) Object.assign(d, { pee: fd.dt !== 'c', poo: fd.dt !== 'p' });
+    save(); render(); toast('Registro atualizado'); reopen();
+  });
 }
-function delEvent(id) { S.events = S.events.filter((e) => e.id !== id); save(); closeSheet(); render(); toast('Registro apagado'); }
+// volta para a lista do dia quando a edição veio de lá
+let dayBack = null;
+const reopen = () => dayBack && setTimeout(dayBack, 60);
+$('#sheet').addEventListener('close', () => (dayBack = null));
+function dayList(d, type) {
+  dayBack = () => dayList(d, type);
+  const end = d + DAY, list = evs().filter((e) => e.type === type && (type === 'sleep' ? e.end > d && e.start < end : e.start >= d && e.start < end)).sort((a, b) => a.start - b.start);
+  const at = Math.min(Date.now(), d + 12 * HOUR), name = { feed: 'Mamadas', sleep: 'Sonecas', diaper: 'Fraldas' }[type];
+  const add = { feed: `${opt(`breastManual(undefined,${at})`, tile('heart', 'pink', 1), 'Acrescentar mamada no peito')}${opt(`bottleSheet(${at})`, tile('bottle', 'amber', 1), 'Acrescentar mamadeira')}`,
+    sleep: opt(`sleepManual(${at})`, tile('moon', 'purple', 1), 'Acrescentar soneca'), diaper: opt(`diaperSheet(${at})`, tile('drop', 'blue', 1), 'Acrescentar fralda') }[type];
+  sheet(`<h3>${name} · ${new Date(d).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'short' }).replace('.', '')}</h3>
+    <p class="muted">Toque em um registro para mudar o horário ou apagar.</p>
+    ${list.map(evRow).join('') || '<p class="muted center">Nada registrado neste dia.</p>'}${add}`);
+}
+function delEvent(id) { if (!confirm('Apagar este registro?')) return; S.events = S.events.filter((e) => e.id !== id); save(); closeSheet(); render(); toast('Registro apagado'); reopen(); }
 
 // ---------- semana ----------
 function weekData(list, now = Date.now()) {
@@ -414,21 +448,19 @@ function insights(list, now = Date.now()) {
 
 function renderSemana() {
   const list = evs(), W = weekData(list);
-  const bars = (key, fmt) => {
+  const bars = (key, fmt, type) => {
     const max = Math.max(1, ...W.tot.map((t) => t[key]));
-    return `<div class="bars">${W.tot.map((t) => `<div><span>${fmt(t[key])}</span><i style="height:${(t[key] / max) * 78}%"></i><span class="d">${new Date(t.d).toLocaleDateString('pt-BR', { weekday: 'short' }).slice(0, 3).replace(/^./, (c) => c.toUpperCase())}</span></div>`).join('')}</div>`;
+    return `<div class="bars">${W.tot.map((t) => `<button type="button" onclick="dayList(${t.d},'${type}')"><span>${fmt(t[key])}</span><i style="height:${(t[key] / max) * 78}%"></i><span class="d">${new Date(t.d).toLocaleDateString('pt-BR', { weekday: 'short' }).slice(0, 3).replace(/^./, (c) => c.toUpperCase())}</span></button>`).join('')}</div>`;
   };
   const wTxt = W.w ? `${num(W.w.data.kg, 2)} kg` : '—';
   const wSub = W.w && W.wPrev ? `${W.w.data.kg >= W.wPrev.data.kg ? '+' : '−'}${Math.abs(Math.round((W.w.data.kg - W.wPrev.data.kg) * 1000))} g desde ${new Date(W.wPrev.start).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' }).replace('.', '')}` : W.w ? 'último peso' : 'registre no +';
   const I = S.lastInsight?.[S.cur];
   $('#view').innerHTML = `
     <div class="kicker">Últimos 7 dias</div><h1>Semana</h1>
-    <div class="card"><div class="muted">Mamadas por dia</div><div class="mid">${num(W.feeds)} <small class="muted">por dia</small></div>${bars('feeds', (v) => v)}</div>
-    <div class="card"><div class="muted">Sono por dia</div><div class="mid">${num(W.sleep / HOUR)} <small class="muted">horas</small></div>${bars('sleep', (v) => num(v / HOUR))}</div>
-    <div class="duo">
-      <div class="card">${tile('drop', 'blue', 1)}<div class="mid" style="margin-top:10px">${num(W.diapers)}</div><div class="muted">fraldas por dia</div></div>
-      <div class="card">${tile('scale', 'green', 1)}<div class="mid" style="margin-top:10px">${wTxt}</div><div class="muted">${wSub}</div></div>
-    </div>
+    <div class="card"><div class="muted">Mamadas por dia</div><div class="mid">${num(W.feeds)} <small class="muted">por dia</small></div>${bars('feeds', (v) => v, 'feed')}</div>
+    <div class="card"><div class="muted">Sono por dia</div><div class="mid">${num(W.sleep / HOUR)} <small class="muted">horas</small></div>${bars('sleep', (v) => num(v / HOUR), 'sleep')}</div>
+    <div class="card"><div class="muted">Fraldas por dia</div><div class="mid">${num(W.diapers)} <small class="muted">por dia</small></div>${bars('diapers', (v) => v, 'diaper')}</div>
+    <div class="card">${tile('scale', 'green', 1)}<div class="mid" style="margin-top:10px">${wTxt}</div><div class="muted">${wSub}</div></div>
     ${I ? `<h2>O que o Claude viu</h2><div class="card"><p style="margin:0 0 4px">${esc(I.summary)}</p>
       ${I.items.map((x) => `<div class="insight"><i class="chk"></i><div><b>${esc(x.t)}</b><span class="muted">${esc(x.d)}</span></div></div>`).join('') || '<p class="muted">Registre mais alguns dias para aparecerem padrões.</p>'}</div>` : ''}
     <button class="pill" style="margin-top:12px" onclick="askSummary()">${ic('spark').replace('<svg', '<svg width="16" height="16"')} Pedir o resumo da semana</button>`;
