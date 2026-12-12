@@ -249,15 +249,20 @@ function sleepStop() {
 // ---------- folhas (bottom sheets) ----------
 function sheet(html, onSubmit) {
   const f = $('#sheetForm');
-  f.innerHTML = html;
+  $('#sheet').style.transform = ''; // caso o evento close não tenha limpado depois de arrastar
+  if (!$('#sheet').open) dayBack = null; // aberta do zero, não a partir da lista do dia
+  f.innerHTML = html; f.dataset.day = '';
   f.onsubmit = (ev) => {
-    if (!onSubmit || ev.submitter?.value !== 'ok') return;
-    if (onSubmit(Object.fromEntries(new FormData(f))) === false) ev.preventDefault();
+    if (onSubmit && ev.submitter?.value === 'ok' && onSubmit(Object.fromEntries(new FormData(f))) === false) return ev.preventDefault();
+    sheetClosed();
   };
   $('#sheet').showModal();
   $('#sheet').focus(); // não destaca o primeiro botão ao abrir
 }
-const closeSheet = () => $('#sheet').close();
+const closeSheet = () => { $('#sheet').close(); sheetClosed(); };
+// fechou (salvar, cancelar, arrastar ou tocar fora) uma tela aberta a partir da lista do dia: a lista volta
+let dayBack = null;
+const sheetClosed = () => dayBack && !$('#sheetForm').dataset.day ? setTimeout(dayBack, 60) : (dayBack = null);
 const okCancel = `<div class="actions"><button class="pill" value="cancel" formnovalidate>Cancelar</button><button class="pill grad" value="ok">Salvar</button></div>`;
 const whenField = (t = Date.now()) => `<label>Quando</label><input type="datetime-local" name="when" value="${toLocalInput(t)}" required>`;
 const when = (fd) => +new Date(fd.when);
@@ -274,7 +279,7 @@ function diaper(pee, poo) {
   const v = $('#dwhen')?.value, t = v ? +new Date(v) : Date.now();
   if (t > Date.now() + MIN) return alert('O horário não pode ser no futuro.');
   // se o horário ficou no minuto atual, usa o segundo exato de agora
-  closeSheet(); reopen(); addEvent('diaper', Date.now() - t < MIN ? Date.now() : t, { pee: !!pee, poo: !!poo }, undefined, `Fralda às ${hhmm(t)} registrada`);
+  closeSheet(); addEvent('diaper', Date.now() - t < MIN ? Date.now() : t, { pee: !!pee, poo: !!poo }, undefined, `Fralda às ${hhmm(t)} registrada`);
 }
 
 function bottleSheet(at) {
@@ -282,7 +287,7 @@ function bottleSheet(at) {
   sheet(`<h3>Mamadeira</h3>
     <div class="chips">${[60, 90, 120, 150, 180].map((v) => `<button type="button" onclick="this.form.ml.value=${v}">${v} ml</button>`).join('')}</div>
     <label>Quantidade (ml)</label><input type="number" name="ml" min="1" inputmode="numeric" value="${last}" required>
-    ${whenField(at)}${okCancel}`, (fd) => { addEvent('feed', when(fd), { kind: 'mamadeira', ml: +fd.ml }); reopen(); });
+    ${whenField(at)}${okCancel}`, (fd) => { addEvent('feed', when(fd), { kind: 'mamadeira', ml: +fd.ml }); });
 }
 
 function addSheet() {
@@ -309,7 +314,7 @@ function breastManual(side, at = Date.now()) {
     <div class="chips">${[5, 10, 15, 20, 30].map((v) => `<button type="button" onclick="this.form.min.value=${v}">${v} min</button>`).join('')}</div>
     <input type="number" name="min" min="1" max="180" inputmode="numeric" required>
     <label>Terminou às</label><input type="datetime-local" name="when" value="${toLocalInput(at)}" required>${okCancel}`,
-  (fd) => { addEvent('feed', when(fd) - fd.min * MIN, { kind: 'peito', side: fd.side, dur: fd.min * MIN }, when(fd)); reopen(); });
+  (fd) => { addEvent('feed', when(fd) - fd.min * MIN, { kind: 'peito', side: fd.side, dur: fd.min * MIN }, when(fd)); });
 }
 function sleepManual(at) {
   sheet(`<h3>Sono</h3>
@@ -319,7 +324,7 @@ function sleepManual(at) {
     <div class="actions"><button class="pill" value="still" formnovalidate onclick="sleepStill(this.form)">Ainda dormindo</button><button class="pill grad" value="ok">Salvar</button></div>`, (fd) => {
     const s = when(fd), e = +new Date(fd.end);
     if (!fd.end || e <= s) { alert('O horário de acordar precisa ser depois de dormir.'); return false; }
-    addEvent('sleep', s, {}, e); reopen();
+    addEvent('sleep', s, {}, e);
   });
 }
 // esqueceu de apertar quando dormiu: o cronômetro começa no horário informado
@@ -373,15 +378,11 @@ function evSheet(id) {
     if (peito) Object.assign(d, { side: fd.side, dur: end - s });
     if (fd.ml) d.ml = +fd.ml;
     if (fd.dt) Object.assign(d, { pee: fd.dt !== 'c', poo: fd.dt !== 'p' });
-    save(); render(); toast('Registro atualizado'); reopen();
+    save(); render(); toast('Registro atualizado');
   });
 }
 // volta para a lista do dia quando a edição veio de lá
-let dayBack = null;
-const reopen = () => dayBack && setTimeout(dayBack, 60);
-$('#sheet').addEventListener('close', () => (dayBack = null));
 function dayList(d, type) {
-  dayBack = () => dayList(d, type);
   const end = d + DAY, list = evs().filter((e) => e.type === type && (type === 'sleep' ? e.end > d && e.start < end : e.start >= d && e.start < end)).sort((a, b) => a.start - b.start);
   const at = Math.min(Date.now(), d + 12 * HOUR), name = { feed: 'Mamadas', sleep: 'Sonecas', diaper: 'Fraldas' }[type];
   const add = { feed: `${opt(`breastManual(undefined,${at})`, tile('heart', 'pink', 1), 'Acrescentar mamada no peito')}${opt(`bottleSheet(${at})`, tile('bottle', 'amber', 1), 'Acrescentar mamadeira')}`,
@@ -389,8 +390,9 @@ function dayList(d, type) {
   sheet(`<h3>${name} · ${new Date(d).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'short' }).replace('.', '')}</h3>
     <p class="muted">Toque em um registro para mudar o horário ou apagar.</p>
     ${list.map(evRow).join('') || '<p class="muted center">Nada registrado neste dia.</p>'}${add}`);
+  $('#sheetForm').dataset.day = '1'; dayBack = () => dayList(d, type);
 }
-function delEvent(id) { if (!confirm('Apagar este registro?')) return; S.events = S.events.filter((e) => e.id !== id); save(); closeSheet(); render(); toast('Registro apagado'); reopen(); }
+function delEvent(id) { if (!confirm('Apagar este registro?')) return; S.events = S.events.filter((e) => e.id !== id); save(); closeSheet(); render(); toast('Registro apagado'); }
 
 // ---------- semana ----------
 function weekData(list, now = Date.now()) {
